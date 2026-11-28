@@ -104,7 +104,7 @@ export function DashboardSidebar() {
         >
             {/* Logo */}
             <SidebarHeader className="px-4 py-5">
-                <Link href={`/dashboard/${role}`} className="flex items-center">
+                <Link href={"/"} className="flex items-center">
                     <Image
                         src="/images/logo.png"
                         alt="HireLoop"
