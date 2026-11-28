@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
     ArrowRight,
     Briefcase,
@@ -10,10 +10,13 @@ import {
     Check,
     ChevronDown,
     Crown,
+    Loader2,
     User,
     Zap,
     type LucideIcon,
 } from "lucide-react";
+
+import { useSession } from "@/lib/auth-client";
 
 type Audience = "seekers" | "recruiters";
 
@@ -135,11 +138,68 @@ const faqs = [
 ];
 
 export default function PricingView() {
+    const router = useRouter();
+    const { data: session, isPending: isSessionPending } = useSession();
+
     const [audience, setAudience] = useState<Audience>("seekers");
     const [openFaq, setOpenFaq] = useState<number | null>(0);
+    const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
+    const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
     const plans =
         audiences.find((item) => item.key === audience)?.plans ?? seekerPlans;
+
+    const handleChoosePlan = async (plan: Plan) => {
+        if (isSessionPending || loadingPlan) return;
+
+        if (!session?.user) {
+            router.push("/signin");
+            return;
+        }
+
+        if (plan.price === 0) {
+            const role = (session.user as { role?: string }).role || "seeker";
+            router.push(`/dashboard/${role}`);
+            return;
+        }
+
+        setLoadingPlan(plan.name);
+        setCheckoutError(null);
+
+        try {
+            const res = await fetch("/api/checkout_sessions", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    Accept: "application/json",
+                },
+                body: JSON.stringify({
+                    planName: plan.name,
+                    amount: plan.price,
+                }),
+            });
+
+            if (res.status === 401) {
+                router.push("/signin");
+                return;
+            }
+
+            const data = await res.json().catch(() => null);
+
+            if (!res.ok || !data?.url) {
+                setCheckoutError(
+                    data?.error || "Unable to start checkout. Please try again."
+                );
+                setLoadingPlan(null);
+                return;
+            }
+
+            window.location.assign(data.url);
+        } catch {
+            setCheckoutError("Could not reach the payment server.");
+            setLoadingPlan(null);
+        }
+    };
 
     return (
         <main className="mx-auto w-full max-w-[1296px] px-4 pb-20 pt-10 sm:px-6 lg:px-[45px]">
@@ -177,6 +237,15 @@ export default function PricingView() {
             </div>
 
             {/* Pricing cards */}
+            {checkoutError && (
+                <p
+                    role="alert"
+                    className="mx-auto mt-6 max-w-[980px] text-center text-[13px] text-red-400"
+                >
+                    {checkoutError}
+                </p>
+            )}
+
             <div className="mx-auto mt-8 grid w-full max-w-[980px] grid-cols-1 items-stretch gap-5 md:grid-cols-3">
                 {plans.map((plan) => {
                     const Icon = plan.icon;
@@ -243,23 +312,35 @@ export default function PricingView() {
 
                             {/* CTA */}
                             <div className="px-5 pb-5 pt-5">
-                                <Link
-                                    href="/signup"
-                                    className={`group flex h-9 w-full items-center justify-between rounded-[7px] px-3 text-[12px] font-medium transition-colors ${
+                                <button
+                                    type="button"
+                                    onClick={() => handleChoosePlan(plan)}
+                                    disabled={Boolean(loadingPlan) || isSessionPending}
+                                    className={`group flex h-9 w-full items-center justify-between rounded-[7px] px-3 text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                                         plan.highlighted
                                             ? "bg-white text-black hover:bg-[#e8e8e8]"
                                             : "bg-[#292929] text-white hover:bg-[#383838]"
                                     }`}
                                 >
-                                    Choose This Plan
+                                    {loadingPlan === plan.name
+                                        ? "Redirecting..."
+                                        : "Choose This Plan"}
 
-                                    <ArrowRight
-                                        size={13}
-                                        strokeWidth={1.6}
-                                        className="transition-transform group-hover:translate-x-1"
-                                        aria-hidden
-                                    />
-                                </Link>
+                                    {loadingPlan === plan.name ? (
+                                        <Loader2
+                                            size={13}
+                                            className="animate-spin"
+                                            aria-hidden
+                                        />
+                                    ) : (
+                                        <ArrowRight
+                                            size={13}
+                                            strokeWidth={1.6}
+                                            className="transition-transform group-hover:translate-x-1"
+                                            aria-hidden
+                                        />
+                                    )}
+                                </button>
                             </div>
                         </div>
                     );
