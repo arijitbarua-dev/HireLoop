@@ -26,7 +26,12 @@ import {
 } from "lucide-react";
 
 import { useSession } from "@/lib/auth-client";
-import { applyToJob, checkJobApplication } from "@/lib/actions/jobs";
+import {
+    applyToJob,
+    checkJobApplication,
+    getApplicationCount,
+} from "@/lib/actions/jobs";
+import { toast } from "@/components/ui/toast";
 import type { JobDoc } from "@/lib/api/jobs";
 
 const iconByCategory: Record<string, LucideIcon> = {
@@ -161,6 +166,24 @@ export default function JobDetailsView({ job }: { job: JobDoc }) {
 
         setApplying(true);
         setApplyError(null);
+
+        // Free plan limit: once the seeker used all their applications this
+        // month, send them to the pricing page to upgrade instead of applying.
+        const quota = await getApplicationCount(
+            session.user.id,
+            session.user.email
+        );
+
+        if (quota.success && quota.data?.limitReached) {
+            setApplying(false);
+            toast.add({
+                type: "warning",
+                title: "Free plan limit reached",
+                description: `You've used all ${quota.data.limit} applications this month. Upgrade your plan to keep applying.`,
+            });
+            router.push("/pricing");
+            return;
+        }
 
         const res = await applyToJob({
             jobId: job._id,

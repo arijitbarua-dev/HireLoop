@@ -163,6 +163,42 @@ export const checkJobApplication = async (
     }
 };
 
+export type ApplicationQuota = {
+    count: number;
+    limit: number;
+    remaining: number;
+    limitReached: boolean;
+};
+
+// How many jobs this seeker applied to this month (free plan limit check)
+export const getApplicationCount = async (
+    userId?: string,
+    userEmail?: string
+): Promise<{ success: boolean; data?: ApplicationQuota; error?: string }> => {
+    try {
+        const params = new URLSearchParams();
+        if (userId) params.set('userId', userId);
+        if (userEmail) params.set('userEmail', userEmail);
+
+        const res = await fetch(`${BASE_URL}/applications/count?${params.toString()}`, {
+            method: 'GET',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            cache: 'no-store',
+        });
+
+        if (!res.ok) {
+            return { success: false, error: `Server responded with ${res.status}` };
+        }
+
+        return { success: true, data: await res.json() };
+    } catch (error) {
+        console.error('getApplicationCount failed:', error);
+        return { success: false, error: 'Could not reach the server' };
+    }
+};
+
 export type SeekerStats = {
     savedJobs: number;
     totalApplied: number;
