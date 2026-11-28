@@ -2,8 +2,8 @@ import { NextResponse } from 'next/server'
 import { headers } from 'next/headers'
 
 import { stripe } from '@/lib/stripe'
-
 import { getSession } from '@/lib/core/server'
+import { getPaymentStatus } from '@/lib/actions/payments'
 
 export async function POST(request: Request) {
     const userSession = await getSession()
@@ -29,6 +29,34 @@ export async function POST(request: Request) {
             const body = await request.json().catch(() => null)
             planName = body?.planName
             amount = Number(body?.amount)
+        }
+
+        const selectedPlan = planName || 'Pro'
+
+        // Prevent premium user from buying the same active plan before expiry
+        const currentStatus = await getPaymentStatus(
+            userSession.user.id,
+            userSession.user.email
+        )
+        if (
+            currentStatus.isPremium &&
+            currentStatus.plan.toLowerCase() === selectedPlan.toLowerCase() &&
+            currentStatus.planExpiresAt &&
+            new Date(currentStatus.planExpiresAt) > new Date()
+        ) {
+            const expiryLabel = new Date(
+                currentStatus.planExpiresAt
+            ).toLocaleDateString('en-US', {
+                month: 'short',
+                day: 'numeric',
+                year: 'numeric',
+            })
+            return NextResponse.json(
+                {
+                    error: `You already have an active ${currentStatus.plan} plan until ${expiryLabel}.`,
+                },
+                { status: 409 }
+            )
         }
 
         const lineItems =
@@ -58,6 +86,10 @@ export async function POST(request: Request) {
             line_items: lineItems,
             mode: 'payment',
             customer_email: userSession.user.email,
+            metadata: {
+                userId: userSession.user.id,
+                planName: selectedPlan,
+            },
             success_url: `${origin}/success?session_id={CHECKOUT_SESSION_ID}`,
             cancel_url: `${origin}/pricing?canceled=true`,
             // Provide a name (for example, hosted_web_0001) to label this Checkout integration and measure its conversion independently

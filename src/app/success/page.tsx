@@ -4,6 +4,8 @@ import { CheckCircle2, ArrowLeft } from "lucide-react";
 
 import Navbar from "@/components/layout/Navbar";
 import { stripe } from "@/lib/stripe";
+import { getSession } from "@/lib/core/server";
+import { checkVerify } from "@/lib/actions/payments";
 
 export default async function SuccessPage({
     searchParams,
@@ -24,13 +26,33 @@ export default async function SuccessPage({
         redirect("/pricing");
     }
 
+    const userSession = await getSession();
+
+    let verification = null;
+    if (session.status === "complete" && session.payment_status === "paid") {
+        verification = await checkVerify(
+            session_id,
+            userSession?.user?.id,
+            userSession?.user?.email
+        );
+    }
+
     const customerEmail = session.customer_details?.email;
     const planTitle =
-        session.line_items?.data?.[0]?.description ?? "HireLoop Plan";
+        verification?.plan ||
+        session.line_items?.data?.[0]?.description ||
+        "HireLoop Plan";
     const amountTotal =
         typeof session.amount_total === "number"
             ? `$${(session.amount_total / 100).toFixed(2)}`
             : null;
+    const expiresLabel = verification?.expiresAt
+        ? new Date(verification.expiresAt).toLocaleDateString("en-US", {
+              month: "short",
+              day: "numeric",
+              year: "numeric",
+          })
+        : null;
 
     return (
         <div className="min-h-screen bg-[#08080a]">
@@ -58,6 +80,15 @@ export default async function SuccessPage({
                             {planTitle}
                         </span>
                         {amountTotal ? ` (${amountTotal})` : ""}.{" "}
+                        {expiresLabel && (
+                            <>
+                                Your premium benefits are active until{" "}
+                                <span className="font-medium text-[#ededef]">
+                                    {expiresLabel}
+                                </span>
+                                .{" "}
+                            </>
+                        )}
                         {customerEmail && (
                             <>
                                 A confirmation email has been sent to{" "}

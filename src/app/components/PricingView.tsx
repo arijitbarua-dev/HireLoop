@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
     ArrowRight,
@@ -17,6 +17,10 @@ import {
 } from "lucide-react";
 
 import { useSession } from "@/lib/auth-client";
+import {
+    getPaymentStatus,
+    type PaymentStatusResponse,
+} from "@/lib/actions/payments";
 
 type Audience = "seekers" | "recruiters";
 
@@ -145,6 +149,23 @@ export default function PricingView() {
     const [openFaq, setOpenFaq] = useState<number | null>(0);
     const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
     const [checkoutError, setCheckoutError] = useState<string | null>(null);
+    const [subscription, setSubscription] = useState<PaymentStatusResponse | null>(
+        null
+    );
+
+    const userId = session?.user?.id;
+    const userEmail = session?.user?.email;
+
+    useEffect(() => {
+        if (isSessionPending || (!userId && !userEmail)) return;
+        let cancelled = false;
+        getPaymentStatus(userId, userEmail).then((status) => {
+            if (!cancelled) setSubscription(status);
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [isSessionPending, userId, userEmail]);
 
     const plans =
         audiences.find((item) => item.key === audience)?.plans ?? seekerPlans;
@@ -312,35 +333,54 @@ export default function PricingView() {
 
                             {/* CTA */}
                             <div className="px-5 pb-5 pt-5">
-                                <button
-                                    type="button"
-                                    onClick={() => handleChoosePlan(plan)}
-                                    disabled={Boolean(loadingPlan) || isSessionPending}
-                                    className={`group flex h-9 w-full items-center justify-between rounded-[7px] px-3 text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-                                        plan.highlighted
-                                            ? "bg-white text-black hover:bg-[#e8e8e8]"
-                                            : "bg-[#292929] text-white hover:bg-[#383838]"
-                                    }`}
-                                >
-                                    {loadingPlan === plan.name
-                                        ? "Redirecting..."
-                                        : "Choose This Plan"}
+                                {(() => {
+                                    const isCurrentPlan = Boolean(
+                                        subscription?.isPremium &&
+                                            subscription.plan.toLowerCase() ===
+                                                plan.name.toLowerCase()
+                                    );
+                                    return (
+                                        <button
+                                            type="button"
+                                            onClick={() => handleChoosePlan(plan)}
+                                            disabled={
+                                                isCurrentPlan ||
+                                                Boolean(loadingPlan) ||
+                                                isSessionPending
+                                            }
+                                            className={`group flex h-9 w-full items-center justify-between rounded-[7px] px-3 text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                                                isCurrentPlan
+                                                    ? "border border-[#194a2e] bg-[#10291b] text-[#22c55e]"
+                                                    : plan.highlighted
+                                                    ? "bg-white text-black hover:bg-[#e8e8e8]"
+                                                    : "bg-[#292929] text-white hover:bg-[#383838]"
+                                            }`}
+                                        >
+                                            {isCurrentPlan
+                                                ? "Current Plan"
+                                                : loadingPlan === plan.name
+                                                ? "Redirecting..."
+                                                : "Choose This Plan"}
 
-                                    {loadingPlan === plan.name ? (
-                                        <Loader2
-                                            size={13}
-                                            className="animate-spin"
-                                            aria-hidden
-                                        />
-                                    ) : (
-                                        <ArrowRight
-                                            size={13}
-                                            strokeWidth={1.6}
-                                            className="transition-transform group-hover:translate-x-1"
-                                            aria-hidden
-                                        />
-                                    )}
-                                </button>
+                                            {isCurrentPlan ? (
+                                                <Check size={13} aria-hidden />
+                                            ) : loadingPlan === plan.name ? (
+                                                <Loader2
+                                                    size={13}
+                                                    className="animate-spin"
+                                                    aria-hidden
+                                                />
+                                            ) : (
+                                                <ArrowRight
+                                                    size={13}
+                                                    strokeWidth={1.6}
+                                                    className="transition-transform group-hover:translate-x-1"
+                                                    aria-hidden
+                                                />
+                                            )}
+                                        </button>
+                                    );
+                                })()}
                             </div>
                         </div>
                     );
