@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
+import { getUsers } from "@/lib/api/user";
 
 const stats = [
   {
@@ -116,6 +117,9 @@ const statusDots: Record<string, string> = {
 };
 
 export default function AdminDashboardPage() {
+
+  const users = getUsers();
+  
   return (
     <div className="min-h-screen bg-[#0d0d0f] p-1 text-[#e5e5e7]">
       <div className="min-h-[calc(100vh-8px)] overflow-hidden rounded-xl border border-[#242428] bg-[#0d0d0f]">
