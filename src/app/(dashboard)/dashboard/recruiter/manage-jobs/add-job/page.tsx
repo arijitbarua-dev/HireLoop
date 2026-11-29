@@ -27,6 +27,7 @@ import {
     MapPin,
 } from "lucide-react";
 import { createJob } from "@/lib/actions/jobs";
+import { useSession } from "@/lib/auth-client";
 
 const JOB_TYPES = [
     "Full-time",
@@ -54,6 +55,7 @@ const FREQUENCIES = [
 
 const AddJobPage = () => {
     const router = useRouter();
+    const { data: session } = useSession();
 
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [formError, setFormError] = useState<string | null>(null);
@@ -92,6 +94,8 @@ const AddJobPage = () => {
             frequency,
             responsibilities,
             qualifications,
+            recruiterId: session?.user?.id,
+            recruiterEmail: session?.user?.email,
         });
 
         setIsSubmitting(false);

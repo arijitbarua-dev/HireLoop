@@ -4,6 +4,7 @@ import { Plus } from "lucide-react";
 import { connection } from "next/server";
 
 import { getJob, type JobDoc } from "@/lib/api/jobs";
+import { getSession } from "@/lib/core/server";
 import ManageJobsTable, { type JobRow } from "@/app/components/ManageJobsTable";
 
 const categoryLabels: Record<string, string> = {
@@ -92,7 +93,10 @@ const JobsSection = async () => {
     // Live data + relative "posted" times must be computed per request
     await connection();
 
-    const docs = await getJob();
+    const session = await getSession();
+    const docs = session?.user
+        ? await getJob(session.user.id, session.user.email)
+        : [];
     const jobs = docs.map(toRow);
 
     return <ManageJobsTable jobs={jobs} />;

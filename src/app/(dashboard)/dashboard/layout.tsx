@@ -1,4 +1,6 @@
 
+import { Suspense } from "react";
+
 import { DashboardSidebar } from "@/app/components/DashboardSidebar";
 
 import {
@@ -16,7 +18,13 @@ const DashboardLayout = ({
 }) => {
     return (
         <SidebarProvider>
-            <DashboardSidebar />
+            <Suspense
+                fallback={
+                    <div className="hidden w-64 shrink-0 border-r border-[#222225] bg-[#09090b] md:block" />
+                }
+            >
+                <DashboardSidebar />
+            </Suspense>
 
             <SidebarInset className="min-w-0 bg-[#0e0e10]">
                 {/* Top Header */}

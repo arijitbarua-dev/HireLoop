@@ -19,9 +19,17 @@ export type JobDoc = {
     postedAt: string;
 };
 
-export const getJob = async (): Promise<JobDoc[]> => {
+export const getJob = async (
+    recruiterId?: string,
+    recruiterEmail?: string
+): Promise<JobDoc[]> => {
     try {
-        const res = await fetch(`${BASE_URL}/jobs`, {
+        const params = new URLSearchParams();
+        if (recruiterId) params.set("recruiterId", recruiterId);
+        if (recruiterEmail) params.set("recruiterEmail", recruiterEmail);
+        const qs = params.toString();
+
+        const res = await fetch(`${BASE_URL}/jobs${qs ? `?${qs}` : ""}`, {
             cache: "no-store",
         });
 

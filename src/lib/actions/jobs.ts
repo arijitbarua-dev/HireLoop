@@ -13,6 +13,8 @@ export type JobPayload = {
     frequency: string | null;
     responsibilities: string;
     qualifications: string;
+    recruiterId?: string;
+    recruiterEmail?: string;
 };
 
 export const getJobs = async (query: string) => {

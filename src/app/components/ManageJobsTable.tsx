@@ -203,10 +203,13 @@ const ManageJobsTable = ({ jobs }: { jobs: JobRow[] }) => {
 
                                     {/* Applicants */}
                                     <TableCell className="px-4 py-3">
-                                        <span className="inline-flex items-center gap-1.5 text-[10px] font-medium text-[#60a5fa]">
+                                        <Link
+                                            href={`/dashboard/recruiter/jobs/${job.id}/applications`}
+                                            className="inline-flex items-center gap-1.5 text-[10px] font-medium text-[#60a5fa] transition-colors hover:text-[#93c5fd] hover:underline"
+                                        >
                                             <Users className="size-3.5 shrink-0" />
                                             {job.candidates} Candidates
-                                        </span>
+                                        </Link>
                                     </TableCell>
 
                                     {/* Status */}
@@ -274,14 +277,24 @@ const ManageJobsTable = ({ jobs }: { jobs: JobRow[] }) => {
                                                     align="end"
                                                     className="w-40 border border-[#2a2a2e] bg-[#1a1a1f] text-[#e4e4e7] ring-[#2a2a2e]"
                                                 >
-                                                    <DropdownMenuItem className="gap-2 text-xs focus:bg-[#2a2a30] focus:text-white">
+                                                    <DropdownMenuItem
+                                                        render={<Link href={`/browse-jobs/${job.id}`} />}
+                                                        className="gap-2 text-xs focus:bg-[#2a2a30] focus:text-white"
+                                                    >
                                                         <Eye className="size-3.5" />
                                                         View Job
                                                     </DropdownMenuItem>
 
-                                                    <DropdownMenuItem className="gap-2 text-xs focus:bg-[#2a2a30] focus:text-white">
+                                                    <DropdownMenuItem
+                                                        render={
+                                                            <Link
+                                                                href={`/dashboard/recruiter/jobs/${job.id}/applications`}
+                                                            />
+                                                        }
+                                                        className="gap-2 text-xs focus:bg-[#2a2a30] focus:text-white"
+                                                    >
                                                         <Users className="size-3.5" />
-                                                        View Applicants
+                                                        View Applications
                                                     </DropdownMenuItem>
 
                                                     <DropdownMenuItem className="gap-2 text-xs focus:bg-[#2a2a30] focus:text-white">
