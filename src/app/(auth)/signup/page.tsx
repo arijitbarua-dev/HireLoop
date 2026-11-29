@@ -137,7 +137,7 @@ function SignupContent({
                 provider: "google",
                 requestSignUp: true,
                 additionalData: { role },
-                callbackURL: "/",
+                callbackURL: "/dashboard",
                 errorCallbackURL: "/signup",
             });
 

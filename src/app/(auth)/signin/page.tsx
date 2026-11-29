@@ -124,9 +124,11 @@ function SigninContent({
         setGoogleLoading(true);
 
         try {
+            // `/dashboard` is a role dispatcher: admins land on
+            // /dashboard/admin, recruiters and seekers on their own pages.
             const { error: authError } = await authClient.signIn.social({
                 provider: "google",
-                callbackURL: "/",
+                callbackURL: "/dashboard",
                 errorCallbackURL: "/signin",
             });
 

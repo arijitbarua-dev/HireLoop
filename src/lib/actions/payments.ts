@@ -43,6 +43,49 @@ export const checkVerify = async (
     }
 };
 
+export type AdminPayment = {
+    _id: string;
+    sessionId: string;
+    status?: string;
+    payment_status?: string;
+    customer_email: string | null;
+    userId: string | null;
+    planName: string;
+    amountTotal: number | null;
+    payment_date: string;
+    expiresAt?: string;
+    payment_intent?: string;
+};
+
+// All payments from the database (admin payments page)
+export const getAllPayments = async (): Promise<{
+    success: boolean;
+    data?: AdminPayment[];
+    error?: string;
+}> => {
+    try {
+        const response = await fetch(`${BASE_URL}/payments`, {
+            method: "GET",
+            headers: {
+                "Content-Type": "application/json",
+            },
+            cache: "no-store",
+        });
+
+        if (!response.ok) {
+            return {
+                success: false,
+                error: `Server responded with ${response.status}`,
+            };
+        }
+
+        return { success: true, data: await response.json() };
+    } catch (error) {
+        console.error("getAllPayments failed:", error);
+        return { success: false, error: "Could not reach the server" };
+    }
+};
+
 export const getPaymentStatus = async (
     userId?: string,
     userEmail?: string

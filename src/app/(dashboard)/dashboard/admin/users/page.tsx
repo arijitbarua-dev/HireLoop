@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   Search,
@@ -17,89 +17,112 @@ import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 
-type UserRole = "Seeker" | "Recruiter";
+import { toast } from "@/components/ui/toast";
+import { useSession } from "@/lib/auth-client";
+import {
+  getPlatformUsers,
+  setUserRole,
+  suspendUser,
+  activateUser,
+  removeUser,
+  type PlatformUser,
+} from "@/lib/actions/users";
+
+type UserRole = "Seeker" | "Recruiter" | "Admin";
 type UserStatus = "Active" | "Suspended";
 
 type User = {
-  id: number;
+  id: string;
   name: string;
   email: string;
   role: UserRole;
   joinDate: string;
+  createdAt: number;
+  joinedRecently: boolean;
   status: UserStatus;
   avatar: string;
 };
 
-const initialUsers: User[] = [
-  {
-    id: 1,
-    name: "Jordan Davis",
-    email: "jordan.davis@example.com",
-    role: "Seeker",
-    joinDate: "Oct 12, 2023",
-    status: "Active",
-    avatar: "https://i.pravatar.cc/100?img=12",
-  },
-  {
-    id: 2,
-    name: "Elena Rodriguez",
-    email: "elena.r@talentflow.io",
-    role: "Recruiter",
-    joinDate: "Sep 28, 2023",
-    status: "Active",
-    avatar: "https://i.pravatar.cc/100?img=47",
-  },
-  {
-    id: 3,
-    name: "Marcus Webb",
-    email: "m.webb@outlook.com",
-    role: "Seeker",
-    joinDate: "Aug 05, 2023",
-    status: "Suspended",
-    avatar: "https://i.pravatar.cc/100?img=13",
-  },
-  {
-    id: 4,
-    name: "Tom Hiddleston",
-    email: "t.hiddles@loki-tech.com",
-    role: "Recruiter",
-    joinDate: "Nov 01, 2023",
-    status: "Active",
-    avatar: "https://i.pravatar.cc/100?img=44",
-  },
-];
+const displayRole = (role: string | undefined): UserRole => {
+  const normalized = String(role || "seeker").toLowerCase();
+  if (normalized === "admin") return "Admin";
+  if (normalized === "recruiter") return "Recruiter";
+  return "Seeker";
+};
 
-const stats = [
-  {
-    title: "Total Active Users",
-    value: "12,842",
-    description: "+12% vs last month",
-    color: "text-emerald-400",
-  },
-  {
-    title: "Recruiter Growth",
-    value: "843",
-    description: "High demand",
-    color: "text-emerald-400",
-  },
-  {
-    title: "Suspended Accounts",
-    value: "124",
-    description: "0.8% of total",
-    color: "text-[#a1a1aa]",
-  },
-  {
-    title: "New Signups (24h)",
-    value: "42",
-    description: "Steady activity",
-    color: "text-amber-400",
-  },
-];
+const formatJoinDate = (value: string) => {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "2-digit",
+    year: "numeric",
+  });
+};
+
+const toUser = (record: PlatformUser): User => {
+  const createdAt = Date.parse(record.createdAt);
+  const timestamp = Number.isNaN(createdAt) ? 0 : createdAt;
+
+  return {
+    id: String(record._id),
+    name: record.name || "Unknown",
+    email: record.email || "",
+    role: displayRole(record.role),
+    joinDate: formatJoinDate(record.createdAt),
+    createdAt: timestamp,
+    // Computed while data is fetched (not during render)
+    joinedRecently: timestamp > 0 && timestamp > Date.now() - 24 * 60 * 60 * 1000,
+    status: record.banned ? "Suspended" : "Active",
+    avatar: record.image || "",
+  };
+};
 
 export default function AdminUsersPage() {
-  const [users, setUsers] = useState<User[]>(initialUsers);
+  const { data: session } = useSession();
+  const currentUserId = String(
+    (session?.user as { id?: string } | undefined)?.id ?? ""
+  );
+
+  const [users, setUsers] = useState<User[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
   const [search, setSearch] = useState("");
   const [selectedRole, setSelectedRole] = useState("All Roles");
+
+  // Load all platform users from the database
+  const applyUsers = useCallback(
+    (result: Awaited<ReturnType<typeof getPlatformUsers>>) => {
+      if (!result.success) {
+        setLoadError(result.error || "Failed to load users.");
+        setLoading(false);
+        return;
+      }
+
+      setLoadError(null);
+      setUsers((result.data ?? []).map(toUser));
+      setLoading(false);
+    },
+    []
+  );
+
+  const loadUsers = useCallback(() => {
+    getPlatformUsers().then(applyUsers);
+  }, [applyUsers]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    getPlatformUsers().then((result) => {
+      if (!cancelled) applyUsers(result);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [applyUsers]);
 
   // Search and filter users
   const filteredUsers = useMemo(() => {
@@ -115,38 +138,120 @@ export default function AdminUsersPage() {
     });
   }, [users, search, selectedRole]);
 
-  // Toggle user role
-  const toggleRole = (id: number) => {
-    setUsers((prev) =>
-      prev.map((user) =>
-        user.id === id
-          ? {
-              ...user,
-              role: user.role === "Seeker" ? "Recruiter" : "Seeker",
-            }
-          : user
-      )
-    );
+  // Database-backed statistics
+  const stats = useMemo(() => {
+    const active = users.filter((user) => user.status === "Active").length;
+    const recruiters = users.filter(
+      (user) => user.role === "Recruiter"
+    ).length;
+    const suspended = users.length - active;
+    const newSignups = users.filter(
+      (user) => user.joinedRecently
+    ).length;
+
+    return [
+      {
+        title: "Total Active Users",
+        value: active.toLocaleString(),
+        description: "Currently able to sign in",
+        color: "text-emerald-400",
+      },
+      {
+        title: "Recruiter Growth",
+        value: recruiters.toLocaleString(),
+        description: "Recruiter accounts",
+        color: "text-emerald-400",
+      },
+      {
+        title: "Suspended Accounts",
+        value: suspended.toLocaleString(),
+        description: "Banned from signing in",
+        color: "text-[#a1a1aa]",
+      },
+      {
+        title: "New Signups (24h)",
+        value: newSignups.toLocaleString(),
+        description: "Last 24 hours",
+        color: "text-amber-400",
+      },
+    ];
+  }, [users]);
+
+  // Change a user's role in the database via better-auth
+  const changeRole = async (user: User) => {
+    const nextRole = user.role === "Seeker" ? "recruiter" : "seeker";
+
+    setBusyId(user.id);
+    const result = await setUserRole(user.id, nextRole);
+    setBusyId(null);
+
+    if (!result.success) {
+      toast.add({
+        type: "error",
+        title: "Failed to update role",
+        description: result.error || "Please try again.",
+      });
+      return;
+    }
+
+    toast.add({
+      type: "success",
+      title: "Role updated",
+      description: `${user.name} is now a ${nextRole}.`,
+    });
+    loadUsers();
   };
 
-  // Toggle user status
-  const toggleStatus = (id: number) => {
-    setUsers((prev) =>
-      prev.map((user) =>
-        user.id === id
-          ? {
-              ...user,
-              status:
-                user.status === "Active" ? "Suspended" : "Active",
-            }
-          : user
-      )
-    );
+  // Suspend / reactivate an account
+  const changeStatus = async (user: User) => {
+    const suspending = user.status === "Active";
+
+    setBusyId(user.id);
+    const result = suspending
+      ? await suspendUser(user.id)
+      : await activateUser(user.id);
+    setBusyId(null);
+
+    if (!result.success) {
+      toast.add({
+        type: "error",
+        title: suspending ? "Failed to suspend user" : "Failed to activate user",
+        description: result.error || "Please try again.",
+      });
+      return;
+    }
+
+    toast.add({
+      type: "success",
+      title: suspending ? "User suspended" : "User activated",
+      description: suspending
+        ? `${user.email} can no longer sign in.`
+        : `${user.email} can sign in again.`,
+    });
+    loadUsers();
   };
 
-  // Delete user
-  const deleteUser = (id: number) => {
-    setUsers((prev) => prev.filter((user) => user.id !== id));
+  // Permanently delete an account
+  const deleteUser = async (user: User) => {
+    setBusyId(user.id);
+    const result = await removeUser(user.id);
+    setBusyId(null);
+
+    if (!result.success) {
+      toast.add({
+        type: "error",
+        title: "Failed to delete user",
+        description: result.error || "Please try again.",
+      });
+      return;
+    }
+
+    toast.add({
+      type: "success",
+      title: "User deleted",
+      description: `${user.email} has been removed.`,
+    });
+    loadUsers();
   };
 
   return (
@@ -164,7 +269,7 @@ export default function AdminUsersPage() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search by email..."
-              className="h-[30px] border-[#29292e] bg-[#101012] pl-8 text-[11px] text-white placeholder:text-[#85858f] focus-visible:ring-1 focus-visible:ring-[#44444a]"
+              className="h-[30px] border-[#29292e] bg-[#101012] pl-8 text-[14px] text-white placeholder:text-[#85858f] focus-visible:ring-1 focus-visible:ring-[#44444a]"
             />
           </div>
 
@@ -180,7 +285,7 @@ export default function AdminUsersPage() {
 
             <div className="h-6 w-px bg-[#303036]" />
 
-            <button className="flex items-center gap-2 text-[11px] text-[#a1a1aa] transition hover:text-white">
+            <button className="flex items-center gap-2 text-[14px] text-[#a1a1aa] transition hover:text-white">
               Manage Roles
               <ChevronDown className="h-3.5 w-3.5" />
             </button>
@@ -192,11 +297,11 @@ export default function AdminUsersPage() {
           {/* Page Heading */}
           <section className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h1 className="text-[17px] font-semibold tracking-tight text-[#e5e5e7]">
+              <h1 className="text-[20px] font-semibold tracking-tight text-[#e5e5e7]">
                 User Management
               </h1>
 
-              <p className="text-[11px] text-[#92929d]">
+              <p className="text-[14px] text-[#92929d]">
                 Review, filter, and manage platform access for all users.
               </p>
             </div>
@@ -208,11 +313,12 @@ export default function AdminUsersPage() {
                 <select
                   value={selectedRole}
                   onChange={(e) => setSelectedRole(e.target.value)}
-                  className="h-[38px] w-[99px] appearance-none rounded-lg border border-[#29292e] bg-[#101012] px-5 pr-8 text-[10px] text-[#e5e5e7] outline-none transition hover:border-[#44444a] focus:border-[#55555c]"
+                  className="h-[38px] w-[110px] appearance-none rounded-lg border border-[#29292e] bg-[#101012] px-5 pr-8 text-[13px] text-[#e5e5e7] outline-none transition hover:border-[#44444a] focus:border-[#55555c]"
                 >
                   <option>All Roles</option>
                   <option>Seeker</option>
                   <option>Recruiter</option>
+                  <option>Admin</option>
                 </select>
 
                 <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#a1a1aa]" />
@@ -247,12 +353,18 @@ export default function AdminUsersPage() {
 
                   URL.revokeObjectURL(url);
                 }}
-                className="h-[27px] bg-[#f4f4f5] px-4 text-[10px] font-medium text-[#111113] hover:bg-white"
+                className="h-[27px] bg-[#f4f4f5] px-4 text-[13px] font-medium text-[#111113] hover:bg-white"
               >
                 Export List
               </Button>
             </div>
           </section>
+
+          {loadError && (
+            <p className="rounded-lg border border-[#79272c] bg-[#32191c] px-4 py-2 text-[15px] text-red-400">
+              {loadError}
+            </p>
+          )}
 
           {/* Statistics Cards */}
           <section className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
@@ -261,15 +373,15 @@ export default function AdminUsersPage() {
                 key={stat.title}
                 className="flex min-h-[108px] flex-col justify-center rounded-xl border border-[#252529] bg-[#141416] px-5 py-4 transition-colors hover:border-[#3a3a40]"
               >
-                <p className="text-[11px] text-[#a1a1aa]">
+                <p className="text-[14px] text-[#a1a1aa]">
                   {stat.title}
                 </p>
 
-                <h2 className="mt-1 text-[21px] font-semibold leading-tight tracking-tight text-[#e5e5e7]">
-                  {stat.value}
+                <h2 className="mt-1 text-[24px] font-semibold leading-tight tracking-tight text-[#e5e5e7]">
+                  {loading ? "—" : stat.value}
                 </h2>
 
-                <p className={`mt-2 text-[10px] font-medium ${stat.color}`}>
+                <p className={`mt-2 text-[13px] font-medium ${stat.color}`}>
                   {stat.description}
                 </p>
               </div>
@@ -285,27 +397,27 @@ export default function AdminUsersPage() {
                 {/* Table Header */}
                 <thead>
                   <tr className="h-[36px] border-b border-[#29292e] bg-[#19191d]">
-                    <th className="w-[16%] px-3 text-[9px] font-medium uppercase tracking-wide text-[#777780]">
+                    <th className="w-[16%] px-3 text-[12px] font-medium uppercase tracking-wide text-[#777780]">
                       User Name
                     </th>
 
-                    <th className="w-[24%] px-3 text-[9px] font-medium uppercase tracking-wide text-[#777780]">
+                    <th className="w-[24%] px-3 text-[12px] font-medium uppercase tracking-wide text-[#777780]">
                       Email Address
                     </th>
 
-                    <th className="w-[14%] px-3 text-[9px] font-medium uppercase tracking-wide text-[#777780]">
+                    <th className="w-[14%] px-3 text-[12px] font-medium uppercase tracking-wide text-[#777780]">
                       Role
                     </th>
 
-                    <th className="w-[14%] px-3 text-[9px] font-medium uppercase tracking-wide text-[#777780]">
+                    <th className="w-[14%] px-3 text-[12px] font-medium uppercase tracking-wide text-[#777780]">
                       Join Date
                     </th>
 
-                    <th className="w-[14%] px-3 text-[9px] font-medium uppercase tracking-wide text-[#777780]">
+                    <th className="w-[14%] px-3 text-[12px] font-medium uppercase tracking-wide text-[#777780]">
                       Status
                     </th>
 
-                    <th className="w-[18%] px-3 text-right text-[9px] font-medium uppercase tracking-wide text-[#777780]">
+                    <th className="w-[18%] px-3 text-right text-[12px] font-medium uppercase tracking-wide text-[#777780]">
                       Actions
                     </th>
                   </tr>
@@ -313,123 +425,163 @@ export default function AdminUsersPage() {
 
                 {/* Table Body */}
                 <tbody>
-                  {filteredUsers.map((user) => (
-                    <tr
-                      key={user.id}
-                      className={`h-[51px] border-b border-[#242428] transition-colors last:border-0 hover:bg-[#19191d] ${
-                        user.status === "Suspended" ? "opacity-60" : ""
-                      }`}
-                    >
-                      {/* User Name */}
-                      <td className="px-3">
-                        <div className="flex items-center gap-[10px]">
-                          <Avatar className="h-[26px] w-[26px]">
-                            <AvatarImage
-                              src={user.avatar}
-                              alt={user.name}
-                            />
+                  {!loading &&
+                    filteredUsers.map((user) => {
+                      const isSelf = user.id === currentUserId;
+                      const isBusy = busyId === user.id;
 
-                            <AvatarFallback className="bg-[#333338] text-[9px] text-white">
-                              {user.name
-                                .split(" ")
-                                .map((n) => n[0])
-                                .join("")}
-                            </AvatarFallback>
-                          </Avatar>
+                      return (
+                        <tr
+                          key={user.id}
+                          className={`h-[51px] border-b border-[#242428] transition-colors last:border-0 hover:bg-[#19191d] ${
+                            user.status === "Suspended" ? "opacity-60" : ""
+                          }`}
+                        >
+                          {/* User Name */}
+                          <td className="px-3">
+                            <div className="flex items-center gap-[10px]">
+                              <Avatar className="h-[26px] w-[26px]">
+                                {user.avatar && (
+                                  <AvatarImage
+                                    src={user.avatar}
+                                    alt={user.name}
+                                  />
+                                )}
 
-                          <span className="whitespace-nowrap text-[11px] font-medium text-[#e4e4e7]">
-                            {user.name}
-                          </span>
-                        </div>
-                      </td>
+                                <AvatarFallback className="bg-[#333338] text-[12px] text-white">
+                                  {user.name
+                                    .split(" ")
+                                    .map((n) => n[0])
+                                    .join("")
+                                    .slice(0, 2)
+                                    .toUpperCase()}
+                                </AvatarFallback>
+                              </Avatar>
 
-                      {/* Email */}
-                      <td className="px-3">
-                        <span className="whitespace-nowrap text-[11px] text-[#a1a1aa]">
-                          {user.email}
-                        </span>
-                      </td>
+                              <span className="whitespace-nowrap text-[14px] font-medium text-[#e4e4e7]">
+                                {user.name}
+                              </span>
+                            </div>
+                          </td>
 
-                      {/* Role */}
-                      <td className="px-3">
-                        {user.role === "Recruiter" ? (
-                          <Badge className="gap-1 rounded-full border border-[#454080] bg-[#29264b] px-2 py-0.5 text-[10px] font-normal text-[#a5a0ff] hover:bg-[#29264b]">
-                            <BriefcaseBusiness className="h-[10px] w-[10px]" />
-                            Recruiter
-                          </Badge>
-                        ) : (
-                          <Badge className="gap-1 rounded-full border border-[#35353a] bg-[#29292e] px-2 py-0.5 text-[10px] font-normal text-[#c4c4ca] hover:bg-[#29292e]">
-                            <UserRound className="h-[10px] w-[10px]" />
-                            Seeker
-                          </Badge>
-                        )}
-                      </td>
+                          {/* Email */}
+                          <td className="px-3">
+                            <span className="whitespace-nowrap text-[14px] text-[#a1a1aa]">
+                              {user.email}
+                            </span>
+                          </td>
 
-                      {/* Join Date */}
-                      <td className="px-3">
-                        <span className="whitespace-nowrap text-[10px] text-[#a1a1aa]">
-                          {user.joinDate}
-                        </span>
-                      </td>
+                          {/* Role */}
+                          <td className="px-3">
+                            {user.role === "Recruiter" ? (
+                              <Badge className="gap-1 rounded-full border border-[#454080] bg-[#29264b] px-2 py-0.5 text-[13px] font-normal text-[#a5a0ff] hover:bg-[#29264b]">
+                                <BriefcaseBusiness className="h-[10px] w-[10px]" />
+                                Recruiter
+                              </Badge>
+                            ) : user.role === "Admin" ? (
+                              <Badge className="gap-1 rounded-full border border-[#6b4a08] bg-[#302208] px-2 py-0.5 text-[13px] font-normal text-[#f3ad19] hover:bg-[#302208]">
+                                <UserRound className="h-[10px] w-[10px]" />
+                                Admin
+                              </Badge>
+                            ) : (
+                              <Badge className="gap-1 rounded-full border border-[#35353a] bg-[#29292e] px-2 py-0.5 text-[13px] font-normal text-[#c4c4ca] hover:bg-[#29292e]">
+                                <UserRound className="h-[10px] w-[10px]" />
+                                Seeker
+                              </Badge>
+                            )}
+                          </td>
 
-                      {/* Status */}
-                      <td className="px-3">
-                        {user.status === "Active" ? (
-                          <Badge className="gap-1.5 rounded-full border border-[#145c39] bg-[#102b20] px-2 py-0.5 text-[10px] font-normal text-emerald-400 hover:bg-[#102b20]">
-                            <span className="h-[5px] w-[5px] rounded-full bg-emerald-400" />
-                            Active
-                          </Badge>
-                        ) : (
-                          <Badge className="gap-1.5 rounded-full border border-[#79272c] bg-[#32191c] px-2 py-0.5 text-[10px] font-normal text-red-400 hover:bg-[#32191c]">
-                            <span className="h-[5px] w-[5px] rounded-full bg-red-400" />
-                            Suspended
-                          </Badge>
-                        )}
-                      </td>
+                          {/* Join Date */}
+                          <td className="px-3">
+                            <span className="whitespace-nowrap text-[13px] text-[#a1a1aa]">
+                              {user.joinDate}
+                            </span>
+                          </td>
 
-                      {/* Actions */}
-                      <td className="px-3">
-                        <div className="flex items-center justify-end gap-3 whitespace-nowrap">
+                          {/* Status */}
+                          <td className="px-3">
+                            {user.status === "Active" ? (
+                              <Badge className="gap-1.5 rounded-full border border-[#145c39] bg-[#102b20] px-2 py-0.5 text-[13px] font-normal text-emerald-400 hover:bg-[#102b20]">
+                                <span className="h-[5px] w-[5px] rounded-full bg-emerald-400" />
+                                Active
+                              </Badge>
+                            ) : (
+                              <Badge className="gap-1.5 rounded-full border border-[#79272c] bg-[#32191c] px-2 py-0.5 text-[13px] font-normal text-red-400 hover:bg-[#32191c]">
+                                <span className="h-[5px] w-[5px] rounded-full bg-red-400" />
+                                Suspended
+                              </Badge>
+                            )}
+                          </td>
 
-                          <button
-                            onClick={() => toggleRole(user.id)}
-                            className="text-[10px] text-[#a1a1aa] transition hover:text-white"
-                          >
-                            Make {user.role === "Seeker" ? "Recruiter" : "Seeker"}
-                          </button>
+                          {/* Actions */}
+                          <td className="px-3">
+                            <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1 whitespace-nowrap">
 
-                          <button
-                            onClick={() => toggleStatus(user.id)}
-                            className={`text-[10px] transition hover:opacity-80 ${
-                              user.status === "Active"
-                                ? "text-red-500"
-                                : "text-emerald-400"
-                            }`}
-                          >
-                            {user.status === "Active" ? "Suspend" : "Activate"}
-                          </button>
+                              <button
+                                onClick={() => changeRole(user)}
+                                disabled={isBusy || isSelf}
+                                title={
+                                  isSelf
+                                    ? "You cannot change your own role"
+                                    : undefined
+                                }
+                                className="text-[13px] text-[#a1a1aa] transition hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                Make{" "}
+                                {user.role === "Seeker" ? "Recruiter" : "Seeker"}
+                              </button>
 
-                          {user.status === "Suspended" && (
-                            <button
-                              onClick={() => deleteUser(user.id)}
-                              className="text-[10px] text-[#a1a1aa] transition hover:text-white"
-                            >
-                              Delete
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                              <button
+                                onClick={() => changeStatus(user)}
+                                disabled={isBusy || isSelf}
+                                title={
+                                  isSelf
+                                    ? "You cannot suspend your own account"
+                                    : undefined
+                                }
+                                className={`text-[13px] transition hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40 ${
+                                  user.status === "Active"
+                                    ? "text-red-500"
+                                    : "text-emerald-400"
+                                }`}
+                              >
+                                {isBusy
+                                  ? "Working…"
+                                  : user.status === "Active"
+                                    ? "Suspend"
+                                    : "Activate"}
+                              </button>
 
-                  {/* Empty State */}
-                  {filteredUsers.length === 0 && (
+                              {user.status === "Suspended" && (
+                                <button
+                                  onClick={() => deleteUser(user)}
+                                  disabled={isBusy || isSelf}
+                                  title={
+                                    isSelf
+                                      ? "You cannot delete your own account"
+                                      : undefined
+                                  }
+                                  className="text-[13px] text-[#a1a1aa] transition hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                                >
+                                  Delete
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+
+                  {/* Loading / Empty State */}
+                  {(loading || filteredUsers.length === 0) && (
                     <tr>
                       <td
                         colSpan={6}
-                        className="h-24 text-center text-[12px] text-[#85858f]"
+                        className="h-24 text-center text-[15px] text-[#85858f]"
                       >
-                        No users found.
+                        {loading
+                          ? "Loading users…"
+                          : "No users found."}
                       </td>
                     </tr>
                   )}

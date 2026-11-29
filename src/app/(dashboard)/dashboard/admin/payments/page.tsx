@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
 import {
@@ -40,6 +40,11 @@ import {
 
 import { Label } from "@/components/ui/label";
 
+import {
+  getAllPayments,
+  type AdminPayment,
+} from "@/lib/actions/payments";
+
 // ============================================
 // TYPES
 // ============================================
@@ -51,63 +56,106 @@ type Transaction = {
   email: string;
   initials: string;
   avatarClass: string;
-  plan: "Enterprise" | "Pro" | "Starter";
+  plan: string;
   amount: number;
   date: string;
+  timestamp: number;
+  currentMonth: boolean;
+  planActive: boolean;
   relativeDate: string;
   status: PaymentStatus;
 };
 
 // ============================================
-// INITIAL TRANSACTION DATA
+// MAPPING (database documents -> table rows)
 // ============================================
 
-const initialTransactions: Transaction[] = [
-  {
-    id: "TXN-882910443",
-    email: "jordan.daniels@enterprise.co",
-    initials: "JD",
-    avatarClass: "bg-[#c7b7a7] text-[#382d27]",
-    plan: "Enterprise",
-    amount: 4500,
-    date: "May 19, 2026",
-    relativeDate: "Just now",
-    status: "Success",
-  },
-  {
-    id: "TXN-773418291",
-    email: "sarah.k@techflow.io",
-    initials: "SK",
-    avatarClass: "bg-[#8c9b79] text-[#18251b]",
-    plan: "Pro",
-    amount: 299,
-    date: "May 18, 2026",
-    relativeDate: "1 day ago",
-    status: "Success",
-  },
-  {
-    id: "TXN-110294857",
-    email: "marcus.lee@gmail.com",
-    initials: "ML",
-    avatarClass: "bg-[#8b7065] text-[#271b18]",
-    plan: "Starter",
-    amount: 49,
-    date: "May 17, 2026",
-    relativeDate: "2 days ago",
-    status: "Pending",
-  },
-  {
-    id: "TXN-009485712",
-    email: "e.lopez@globalfoundries.com",
-    initials: "EL",
-    avatarClass: "bg-[#8d9bdf] text-[#1e2855]",
-    plan: "Enterprise",
-    amount: 12000,
-    date: "May 10, 2026",
-    relativeDate: "9 days ago",
-    status: "Failed",
-  },
+const AVATAR_CLASSES = [
+  "bg-[#c7b7a7] text-[#382d27]",
+  "bg-[#8c9b79] text-[#18251b]",
+  "bg-[#8b7065] text-[#271b18]",
+  "bg-[#8d9bdf] text-[#1e2855]",
 ];
+
+const paymentStatus = (payment: AdminPayment): PaymentStatus => {
+  const value = String(payment.payment_status || "").toLowerCase();
+  if (value === "paid") return "Success";
+  if (value === "failed" || value === "canceled") return "Failed";
+  return "Pending";
+};
+
+const relativeTime = (value: string) => {
+  const timestamp = new Date(value).getTime();
+  if (Number.isNaN(timestamp)) return "—";
+
+  const diff = Math.max(0, Date.now() - timestamp);
+  const minutes = Math.floor(diff / 60000);
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return `${minutes} min ago`;
+
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `${days} day${days === 1 ? "" : "s"} ago`;
+
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months} month${months === 1 ? "" : "s"} ago`;
+
+  const years = Math.floor(months / 12);
+  return `${years} year${years === 1 ? "" : "s"} ago`;
+};
+
+const toTransaction = (
+  payment: AdminPayment,
+  index: number
+): Transaction => {
+  const email = payment.customer_email || "unknown@hireloop.app";
+  const localPart = email.split("@")[0] || email;
+  const initials = localPart
+    .replace(/[^a-zA-Z0-9]/g, " ")
+    .trim()
+    .split(/\s+/)
+    .map((part) => part.charAt(0))
+    .join("")
+    .slice(0, 2)
+    .toUpperCase() || "?";
+
+  const timestamp = new Date(payment.payment_date);
+  const expiresAt = payment.expiresAt
+    ? new Date(payment.expiresAt).getTime()
+    : null;
+  const now = new Date();
+  const validTimestamp = !Number.isNaN(timestamp.getTime());
+
+  return {
+    id: String(
+      payment.payment_intent || payment.sessionId || payment._id
+    ),
+    email,
+    initials,
+    avatarClass: AVATAR_CLASSES[index % AVATAR_CLASSES.length],
+    plan: payment.planName || "Pro",
+    amount: payment.amountTotal || 0,
+    date: validTimestamp
+      ? timestamp.toLocaleDateString("en-US", {
+          month: "short",
+          day: "2-digit",
+          year: "numeric",
+        })
+      : "—",
+    timestamp: validTimestamp ? timestamp.getTime() : 0,
+    // Computed while data is fetched (not during render)
+    currentMonth:
+      validTimestamp &&
+      timestamp.getMonth() === now.getMonth() &&
+      timestamp.getFullYear() === now.getFullYear(),
+    planActive:
+      expiresAt !== null && !Number.isNaN(expiresAt) && expiresAt > now.getTime(),
+    relativeDate: relativeTime(payment.payment_date),
+    status: paymentStatus(payment),
+  };
+};
 
 // ============================================
 // CURRENCY FORMATTER
@@ -125,9 +173,9 @@ const currency = (amount: number) =>
 // ============================================
 
 export default function PaymentsPage() {
-  const [transactions] = useState<Transaction[]>(
-    initialTransactions
-  );
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [search, setSearch] = useState("");
 
@@ -136,6 +184,46 @@ export default function PaymentsPage() {
   const [statusFilter, setStatusFilter] = useState("all");
 
   const [planFilter, setPlanFilter] = useState("all");
+
+  // Load all payments from the database
+  const applyPayments = useCallback(
+    (result: Awaited<ReturnType<typeof getAllPayments>>) => {
+      if (!result.success) {
+        setLoadError(result.error || "Failed to load payments.");
+        setLoading(false);
+        return;
+      }
+
+      setLoadError(null);
+      setTransactions((result.data ?? []).map(toTransaction));
+      setLoading(false);
+    },
+    []
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+
+    getAllPayments().then((result) => {
+      if (!cancelled) applyPayments(result);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [applyPayments]);
+
+  // Plan options come from the data itself
+  const planOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+
+    transactions.forEach((transaction) => {
+      const value = transaction.plan.toLowerCase();
+      if (!seen.has(value)) seen.set(value, transaction.plan);
+    });
+
+    return Array.from(seen.entries());
+  }, [transactions]);
 
   // ============================================
   // FILTER TRANSACTIONS
@@ -176,6 +264,45 @@ export default function PaymentsPage() {
     statusFilter,
     planFilter,
   ]);
+
+  // ============================================
+  // DATABASE-BACKED METRICS
+  // ============================================
+
+  const metrics = useMemo(() => {
+    const paid = transactions.filter(
+      (transaction) => transaction.status === "Success"
+    );
+
+    const totalRevenue = paid.reduce(
+      (sum, transaction) => sum + transaction.amount,
+      0
+    );
+
+    const monthRevenue = paid
+      .filter((transaction) => transaction.currentMonth)
+      .reduce((sum, transaction) => sum + transaction.amount, 0);
+
+    return {
+      totalRevenue,
+      monthRevenue,
+      paidCount: paid.length,
+      totalCount: transactions.length,
+    };
+  }, [transactions]);
+
+  // Active subscribers: customers whose plan has not expired yet
+  const activeSubscribers = useMemo(() => {
+    const unique = new Set<string>();
+
+    transactions.forEach((transaction) => {
+      if (transaction.planActive) {
+        unique.add(transaction.email);
+      }
+    });
+
+    return unique.size;
+  }, [transactions]);
 
   // ============================================
   // EXPORT CSV
@@ -267,7 +394,7 @@ export default function PaymentsPage() {
                 setSearch(event.target.value)
               }
               placeholder="Search transactions, users, or IDs..."
-              className="h-[23px] rounded-md border-[#29292f] bg-[#101014] pl-7 text-[9px] text-[#e7e7ea] placeholder:text-[#777780] focus-visible:ring-1 focus-visible:ring-[#55555f]"
+              className="h-[23px] rounded-md border-[#29292f] bg-[#101014] pl-7 text-[12px] text-[#e7e7ea] placeholder:text-[#777780] focus-visible:ring-1 focus-visible:ring-[#55555f]"
             />
 
           </div>
@@ -291,7 +418,7 @@ export default function PaymentsPage() {
 
             <div className="h-5 w-px bg-[#303036]" />
 
-            <button className="flex items-center gap-2 text-[9px] text-[#e2e2e6] hover:text-white">
+            <button className="flex items-center gap-2 text-[12px] text-[#e2e2e6] hover:text-white">
               Admin View
               <ChevronDown className="h-3 w-3" />
             </button>
@@ -309,15 +436,21 @@ export default function PaymentsPage() {
           {/* Page Heading */}
           <div>
 
-            <h1 className="text-[14px] font-semibold leading-5 tracking-[-0.025em] text-[#ededf0]">
+            <h1 className="text-[17px] font-semibold leading-5 tracking-[-0.025em] text-[#ededf0]">
               Payments &amp; Subscriptions
             </h1>
 
-            <p className="mt-0.5 text-[9px] text-[#96969f]">
+            <p className="mt-0.5 text-[12px] text-[#96969f]">
               Comprehensive overview of platform revenue and active subscriptions.
             </p>
 
           </div>
+
+          {loadError && (
+            <p className="mt-3 rounded-lg border border-[#79272c] bg-[#32191c] px-4 py-2 text-[15px] text-red-400">
+              {loadError}
+            </p>
+          )}
 
           {/* ================================== */}
           {/* ANALYTICS CARDS */}
@@ -328,33 +461,33 @@ export default function PaymentsPage() {
             <MetricCard
               icon={<CreditCard className="h-[14px] w-[14px]" />}
               label="Total Revenue"
-              value="$1,284,500"
-              change="+12.4%"
+              value={loading ? "—" : currency(metrics.totalRevenue)}
+              change={`${metrics.paidCount} paid`}
               positive={true}
             />
 
             <MetricCard
               icon={<CalendarDays className="h-[14px] w-[14px]" />}
               label="Monthly Revenue"
-              value="$94,210"
-              change="+8.1%"
+              value={loading ? "—" : currency(metrics.monthRevenue)}
+              change="This month"
               positive={true}
             />
 
             <MetricCard
               icon={<UserRound className="h-[14px] w-[14px]" />}
-              label="Active Pro Users"
-              value="12,408"
-              change="+2.3%"
-              positive={false}
+              label="Active Subscribers"
+              value={loading ? "—" : activeSubscribers.toLocaleString()}
+              change="Unexpired plans"
+              positive={true}
             />
 
             <MetricCard
               icon={<Building2 className="h-[14px] w-[14px]" />}
-              label="Active Enterprise Users"
-              value="842"
-              change="+15.7%"
-              positive={true}
+              label="Total Transactions"
+              value={loading ? "—" : metrics.totalCount.toLocaleString()}
+              change="All records"
+              positive={false}
             />
 
           </div>
@@ -368,7 +501,7 @@ export default function PaymentsPage() {
             {/* Table Header */}
             <div className="flex min-h-[49px] items-center justify-between gap-3 border-b border-[#29292e] px-3.5 py-2">
 
-              <h2 className="text-[13px] font-semibold tracking-[-0.02em] text-[#e8e8ec]">
+              <h2 className="text-[16px] font-semibold tracking-[-0.02em] text-[#e8e8ec]">
                 Recent Transactions
               </h2>
 
@@ -378,7 +511,7 @@ export default function PaymentsPage() {
                 <Button
                   variant="outline"
                   onClick={() => setFilterOpen(true)}
-                  className="h-[21px] rounded-md border-[#303036] bg-[#17171b] px-2 text-[9px] font-normal text-[#d0d0d6] hover:bg-[#222228] hover:text-white"
+                  className="h-[21px] rounded-md border-[#303036] bg-[#17171b] px-2 text-[12px] font-normal text-[#d0d0d6] hover:bg-[#222228] hover:text-white"
                 >
 
                   <SlidersHorizontal className="mr-1 h-[10px] w-[10px]" />
@@ -394,7 +527,7 @@ export default function PaymentsPage() {
                 {/* Export CSV Button */}
                 <Button
                   onClick={exportCSV}
-                  className="h-[21px] rounded-md bg-[#f4f4f5] px-2 text-[9px] font-medium text-[#101014] hover:bg-white"
+                  className="h-[21px] rounded-md bg-[#f4f4f5] px-2 text-[12px] font-medium text-[#101014] hover:bg-white"
                 >
 
                   <Download className="mr-1 h-[10px] w-[10px]" />
@@ -428,7 +561,7 @@ export default function PaymentsPage() {
 
                       <th
                         key={heading}
-                        className="px-2.5 text-[7px] font-medium tracking-[0.055em] text-[#777781]"
+                        className="px-2.5 text-[11px] font-medium tracking-[0.055em] text-[#777781]"
                       >
                         {heading}
                       </th>
@@ -442,11 +575,12 @@ export default function PaymentsPage() {
                 {/* Table Body */}
                 <tbody>
 
-                  {filteredTransactions.map((transaction) => (
+                  {!loading &&
+                    filteredTransactions.map((transaction) => (
 
                     <tr
                       key={transaction.id}
-                      className="h-[39px] border-b border-[#26262b] text-[9px] transition-colors last:border-b-0 hover:bg-[#19191e]"
+                      className="h-[39px] border-b border-[#26262b] text-[12px] transition-colors last:border-b-0 hover:bg-[#19191e]"
                     >
 
                       {/* User Email */}
@@ -455,7 +589,7 @@ export default function PaymentsPage() {
                         <div className="flex items-center gap-2">
 
                           <div
-                            className={`flex h-[19px] w-[19px] shrink-0 items-center justify-center rounded-full text-[7px] font-semibold ring-1 ring-white/10 ${transaction.avatarClass}`}
+                            className={`flex h-[19px] w-[19px] shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ring-1 ring-white/10 ${transaction.avatarClass}`}
                           >
                             {transaction.initials}
                           </div>
@@ -471,7 +605,7 @@ export default function PaymentsPage() {
                       {/* Plan */}
                       <td className="px-2.5">
 
-                        <span className="rounded-full border border-[#303036] bg-[#242429] px-2 py-[2px] text-[7px] text-[#d0d0d6]">
+                        <span className="rounded-full border border-[#303036] bg-[#242429] px-2 py-[2px] text-[11px] text-[#d0d0d6]">
                           {transaction.plan}
                         </span>
 
@@ -504,7 +638,7 @@ export default function PaymentsPage() {
                       </td>
 
                       {/* Transaction ID */}
-                      <td className="whitespace-nowrap px-2.5 text-[8px] text-[#92929b]">
+                      <td className="whitespace-nowrap px-2.5 text-[11px] text-[#92929b]">
                         {transaction.id}
                       </td>
 
@@ -521,16 +655,18 @@ export default function PaymentsPage() {
 
                   ))}
 
-                  {/* Empty State */}
-                  {filteredTransactions.length === 0 && (
+                  {/* Loading / Empty State */}
+                  {(loading || filteredTransactions.length === 0) && (
 
                     <tr>
 
                       <td
                         colSpan={6}
-                        className="h-20 text-center text-[10px] text-[#85858e]"
+                        className="h-20 text-center text-[13px] text-[#85858e]"
                       >
-                        No transactions match your search or filters.
+                        {loading
+                          ? "Loading transactions…"
+                          : "No transactions match your search or filters."}
                       </td>
 
                     </tr>
@@ -640,17 +776,11 @@ export default function PaymentsPage() {
                     All plans
                   </SelectItem>
 
-                  <SelectItem value="enterprise">
-                    Enterprise
-                  </SelectItem>
-
-                  <SelectItem value="pro">
-                    Pro
-                  </SelectItem>
-
-                  <SelectItem value="starter">
-                    Starter
-                  </SelectItem>
+                  {planOptions.map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
 
                 </SelectContent>
 
@@ -720,7 +850,7 @@ function MetricCard({
         </div>
 
         <span
-          className={`pt-0.5 text-[8px] font-medium ${
+          className={`pt-0.5 text-[11px] font-medium ${
             positive
               ? "text-[#16d878]"
               : "text-[#f0a000]"
@@ -731,11 +861,11 @@ function MetricCard({
 
       </div>
 
-      <p className="mt-2 text-[8px] text-[#9999a2]">
+      <p className="mt-2 text-[11px] text-[#9999a2]">
         {label}
       </p>
 
-      <p className="mt-1 text-[16px] font-semibold leading-5 tracking-[-0.035em] text-[#e9e9ed]">
+      <p className="mt-1 text-[19px] font-semibold leading-5 tracking-[-0.035em] text-[#e9e9ed]">
         {value}
       </p>
 
@@ -774,7 +904,7 @@ function StatusBadge({
   return (
 
     <span
-      className={`inline-flex items-center gap-1 rounded-full border px-2 py-[2px] text-[7px] font-medium ${styles[status]}`}
+      className={`inline-flex items-center gap-1 rounded-full border px-2 py-[2px] text-[11px] font-medium ${styles[status]}`}
     >
 
       <span
