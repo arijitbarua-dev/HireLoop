@@ -1,4 +1,7 @@
+"use server";
+
 import { authClient } from "@/lib/auth-client";
+import { authFetch } from "@/lib/core/server";
 
 const BASE_URL = process.env.NEXT_PUBLIC_SERVER_BASE_URL;
 
@@ -14,20 +17,16 @@ export type PlatformUser = {
     updatedAt: string;
 };
 
-// All platform users from the database (admin dashboard)
+// All platform users from the database (admin dashboard).
+// The endpoint is admin-only on the Express side, so the request is sent
+// with the session's bearer token.
 export const getPlatformUsers = async (): Promise<{
     success: boolean;
     data?: PlatformUser[];
     error?: string;
 }> => {
     try {
-        const res = await fetch(`${BASE_URL}/users`, {
-            method: "GET",
-            headers: {
-                "Content-Type": "application/json",
-            },
-            cache: "no-store",
-        });
+        const res = await authFetch(`${BASE_URL}/users`);
 
         if (!res.ok) {
             return { success: false, error: `Server responded with ${res.status}` };

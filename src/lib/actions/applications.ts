@@ -1,15 +1,9 @@
+"use server";
+
+import { authFetch, getToken, isNextRedirect } from "@/lib/core/server";
+import type { ApplicationStatus } from "./statuses";
+
 const BASE_URL = process.env.NEXT_PUBLIC_SERVER_BASE_URL;
-
-export const APPLICATION_STATUSES = [
-    "Pending",
-    "Review",
-    "Shortlisted",
-    "Interviewing",
-    "Offered",
-    "Rejected",
-] as const;
-
-export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
 
 export type JobApplicationItem = {
     _id: string;
@@ -52,13 +46,8 @@ export const getJobApplications = async (
         const qs = params.toString();
         const url = `${BASE_URL}/jobs/${jobId}/applications${qs ? `?${qs}` : ""}`;
 
-        const res = await fetch(url, {
-            method: "GET",
-            headers: {
-                "Content-Type": "application/json",
-            },
-            cache: "no-store",
-        });
+        // Ownership is checked from the token server-side.
+        const res = await authFetch(url);
 
         const body = await res.json().catch(() => null);
 
@@ -72,6 +61,7 @@ export const getJobApplications = async (
 
         return { success: true, data: body };
     } catch (error) {
+        if (isNextRedirect(error)) throw error;
         console.error("getJobApplications failed:", error);
         return { success: false, error: "Could not reach the server" };
     }
@@ -93,13 +83,8 @@ export const getRecruiterApplications = async (
         const qs = params.toString();
         const url = `${BASE_URL}/applications/recruiter${qs ? `?${qs}` : ""}`;
 
-        const res = await fetch(url, {
-            method: "GET",
-            headers: {
-                "Content-Type": "application/json",
-            },
-            cache: "no-store",
-        });
+        // The list is scoped to the recruiter in the token server-side.
+        const res = await authFetch(url);
 
         const body = await res.json().catch(() => null);
 
@@ -115,6 +100,7 @@ export const getRecruiterApplications = async (
             data: Array.isArray(body?.applications) ? body.applications : [],
         };
     } catch (error) {
+        if (isNextRedirect(error)) throw error;
         console.error("getRecruiterApplications failed:", error);
         return { success: false, error: "Could not reach the server" };
     }
@@ -131,10 +117,14 @@ export const updateApplicationStatus = async (
     error?: string;
 }> => {
     try {
+        // The server matches the recruiter against the token, so a forged
+        // recruiterId/recruiterEmail in the body is ignored.
+        const token = await getToken();
         const res = await fetch(`${BASE_URL}/applications/${applicationId}/status`, {
             method: "PATCH",
             headers: {
                 "Content-Type": "application/json",
+                authorization: `Bearer ${token}`,
             },
             body: JSON.stringify({ status, recruiterId, recruiterEmail }),
         });
@@ -150,6 +140,7 @@ export const updateApplicationStatus = async (
 
         return { success: true, status: body?.status ?? status };
     } catch (error) {
+        if (isNextRedirect(error)) throw error;
         console.error("updateApplicationStatus failed:", error);
         return { success: false, error: "Could not reach the server" };
     }

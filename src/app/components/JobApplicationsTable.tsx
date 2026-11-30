@@ -16,11 +16,13 @@ import {
 } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import {
-    APPLICATION_STATUSES,
     updateApplicationStatus,
-    type ApplicationStatus,
     type JobApplicationItem,
 } from "@/lib/actions/applications";
+import {
+    APPLICATION_STATUSES,
+    type ApplicationStatus,
+} from "@/lib/actions/statuses";
 
 const statusStyles: Record<string, string> = {
     Pending: "border-[#3f3f46] bg-[#27272a]/60 text-[#a1a1aa]",

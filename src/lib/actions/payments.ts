@@ -1,3 +1,7 @@
+"use server";
+
+import { authFetch } from "@/lib/core/server";
+
 const BASE_URL = process.env.NEXT_PUBLIC_SERVER_BASE_URL;
 
 export type PaymentVerifyResponse = {
@@ -57,20 +61,15 @@ export type AdminPayment = {
     payment_intent?: string;
 };
 
-// All payments from the database (admin payments page)
+// All payments from the database (admin payments page).
+// Admin-only endpoint on the Express side — sent with the bearer token.
 export const getAllPayments = async (): Promise<{
     success: boolean;
     data?: AdminPayment[];
     error?: string;
 }> => {
     try {
-        const response = await fetch(`${BASE_URL}/payments`, {
-            method: "GET",
-            headers: {
-                "Content-Type": "application/json",
-            },
-            cache: "no-store",
-        });
+        const response = await authFetch(`${BASE_URL}/payments`);
 
         if (!response.ok) {
             return {

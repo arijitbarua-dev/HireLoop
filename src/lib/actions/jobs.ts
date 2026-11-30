@@ -1,3 +1,12 @@
+"use server";
+
+import {
+    authFetch,
+    getToken,
+    isNextRedirect,
+    protectedMutation,
+} from "@/lib/core/server";
+
 const BASE_URL = process.env.NEXT_PUBLIC_SERVER_BASE_URL;
 
 export type JobPayload = {
@@ -38,15 +47,12 @@ export const getJobs = async (query: string) => {
     }
 }
 
+// Job creation is recruiter/admin only on the Express side, so the
+// request carries the session token (a 401/403 sends the user to
+// /unauthorized).
 export const createJob = async (data: JobPayload) => {
     try {
-        const res = await fetch(`${BASE_URL}/jobs`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify(data),
-        });
+        const res = await protectedMutation(`${BASE_URL}/jobs`, "POST", data);
 
         if (!res.ok) {
             return { success: false, error: `Server responded with ${res.status}` };
@@ -54,6 +60,7 @@ export const createJob = async (data: JobPayload) => {
 
         return { success: true, data: await res.json() };
     } catch (error) {
+        if (isNextRedirect(error)) throw error;
         console.error('createJob failed:', error);
         return { success: false, error: 'Could not reach the server' };
     }
@@ -81,21 +88,30 @@ export const getJobById = async (jobId: string) => {
     }
 };
 
+// Deleting a job requires a token; only admins and the job's owner pass.
+// Errors are surfaced to the dialog instead of redirecting.
 export const deleteJob = async (jobId: string) => {
     try {
+        const token = await getToken();
         const res = await fetch(`${BASE_URL}/jobs/${jobId}`, {
             method: 'DELETE',
             headers: {
-                'Content-Type': 'application/json'
+                'Content-Type': 'application/json',
+                authorization: `Bearer ${token}`,
             },
         });
 
         if (!res.ok) {
-            return { success: false, error: `Server responded with ${res.status}` };
+            const body = await res.json().catch(() => null);
+            return {
+                success: false,
+                error: body?.error || `Server responded with ${res.status}`,
+            };
         }
 
         return { success: true, data: await res.json() };
     } catch (error) {
+        if (isNextRedirect(error)) throw error;
         console.error('deleteJob failed:', error);
         return { success: false, error: 'Could not reach the server' };
     }
@@ -108,12 +124,18 @@ export type ApplicationPayload = {
     userName?: string;
 };
 
+// Applying for a job is seeker-only on the Express side. The identity is
+// taken from the token server-side, so it cannot be spoofed. 403 here can
+// also mean "monthly plan limit reached", so the body is returned instead
+// of redirecting — the UI shows it as a toast.
 export const applyToJob = async (data: ApplicationPayload) => {
     try {
+        const token = await getToken();
         const res = await fetch(`${BASE_URL}/applications`, {
             method: 'POST',
             headers: {
-                'Content-Type': 'application/json'
+                'Content-Type': 'application/json',
+                authorization: `Bearer ${token}`,
             },
             body: JSON.stringify(data),
         });
@@ -130,6 +152,7 @@ export const applyToJob = async (data: ApplicationPayload) => {
 
         return { success: true, data: body };
     } catch (error) {
+        if (isNextRedirect(error)) throw error;
         console.error('applyToJob failed:', error);
         return { success: false, error: 'Could not reach the server' };
     }
@@ -241,6 +264,8 @@ export type SeekerDashboardData = {
     activities: SeekerActivity[];
 };
 
+// Seeker applications/stats: the endpoint is seeker-only and reads the
+// identity from the token, so the query params are just a fallback.
 export const getSeekerApplications = async (
     userId?: string,
     userEmail?: string
@@ -250,13 +275,7 @@ export const getSeekerApplications = async (
         if (userId) params.set('userId', userId);
         if (userEmail) params.set('userEmail', userEmail);
 
-        const res = await fetch(`${BASE_URL}/applications/seeker?${params.toString()}`, {
-            method: 'GET',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            cache: 'no-store',
-        });
+        const res = await authFetch(`${BASE_URL}/applications/seeker?${params.toString()}`);
 
         if (!res.ok) {
             return { success: false, error: `Server responded with ${res.status}` };
@@ -264,6 +283,7 @@ export const getSeekerApplications = async (
 
         return { success: true, data: await res.json() };
     } catch (error) {
+        if (isNextRedirect(error)) throw error;
         console.error('getSeekerApplications failed:', error);
         return { success: false, error: 'Could not reach the server' };
     }

@@ -10,14 +10,23 @@ import {
 } from "@/components/ui/sidebar";
 
 import { Separator } from "@/components/ui/separator";
-import { requireRole } from "@/lib/core/server";
+import { requireSession } from "@/lib/core/server";
 
-const DashboardLayout = async ({
-    children,
-}: {
-    children: React.ReactNode;
-}) => {
-    await requireRole("seeker");
+// Auth checks (`requireSession` / `requireRole`) must block before any
+// dashboard content renders — that is the point of a guard — so this
+// segment opts out of Next 16's instant-navigation validation. The role
+// layouts below export their own `false` for the same reason.
+export const instant = false;
+
+// The session check blocks rendering (auth state cannot be assumed), so it
+// runs inside a Suspense boundary: Next renders this fallback as the static
+// shell and streams the real layout in once the session resolves.
+async function AuthenticatedShell({ children }: { children: React.ReactNode }) {
+    // This layout wraps every role section (seeker, recruiter, admin), so
+    // it only checks that someone is signed in. Each section enforces its
+    // own role in its own layout.
+    await requireSession();
+
     return (
         <SidebarProvider>
             <Suspense
@@ -43,6 +52,22 @@ const DashboardLayout = async ({
                 </main>
             </SidebarInset>
         </SidebarProvider>
+    );
+}
+
+const DashboardLayout = ({
+    children,
+}: {
+    children: React.ReactNode;
+}) => {
+    return (
+        <Suspense
+            fallback={
+                <div className="min-h-screen bg-[#0e0e10]" aria-busy />
+            }
+        >
+            <AuthenticatedShell>{children}</AuthenticatedShell>
+        </Suspense>
     );
 };
 

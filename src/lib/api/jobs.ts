@@ -1,3 +1,7 @@
+"use server";
+
+import { getToken, isNextRedirect } from "@/lib/core/server";
+
 const BASE_URL = process.env.NEXT_PUBLIC_SERVER_BASE_URL;
 
 export type JobDoc = {
@@ -45,20 +49,30 @@ export const getJob = async (
     }
 };
 
+// Editing a job is restricted to admins and the job's owner server-side.
 export const updateJob = async (
     id: string,
     updatedJob: Partial<JobDoc>
 ) => {
-    const response = await fetch(`${BASE_URL}/jobs/${id}`, {
-        method: "PUT",
-        headers: {
-            "Content-Type": "application/json",
-        },
-        body: JSON.stringify(updatedJob),
-    });
+    let response: Response;
+    try {
+        const token = await getToken();
+        response = await fetch(`${BASE_URL}/jobs/${id}`, {
+            method: "PUT",
+            headers: {
+                "Content-Type": "application/json",
+                authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify(updatedJob),
+        });
+    } catch (error) {
+        if (isNextRedirect(error)) throw error;
+        throw new Error("Failed to update job");
+    }
 
     if (!response.ok) {
-        throw new Error("Failed to update job");
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.error || "Failed to update job");
     }
 
     return response.json();
