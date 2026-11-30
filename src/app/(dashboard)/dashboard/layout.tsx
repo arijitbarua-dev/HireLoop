@@ -10,12 +10,14 @@ import {
 } from "@/components/ui/sidebar";
 
 import { Separator } from "@/components/ui/separator";
+import { requireRole } from "@/lib/core/server";
 
-const DashboardLayout = ({
+const DashboardLayout = async ({
     children,
 }: {
     children: React.ReactNode;
 }) => {
+    await requireRole("seeker");
     return (
         <SidebarProvider>
             <Suspense

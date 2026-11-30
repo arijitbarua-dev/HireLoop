@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth"
+import { redirect } from "next/navigation";
 import { headers } from "next/headers"
 
 export const getSession = async () => {
@@ -8,3 +9,11 @@ export const getSession = async () => {
     })
     return session
 };
+
+export const requireRole = async (role: string) => {
+    const session = await getSession();
+    if (!session || session?.user.role !== role) {
+        redirect("/unauthorized");
+    }
+    return session
+}
